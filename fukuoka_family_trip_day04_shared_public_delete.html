@@ -83,10 +83,60 @@ function photoKey(i){return `${DAY_ID}-${i}`}
 function render(){const groups=groupEvents();document.getElementById('timeline').innerHTML=groups.map((g,gi)=>{const first=g.events[0];const address=[...g.events].reverse().find(e=>e[4]&&e[4].length>=20)?.[4]||'';return `<article class="place-card" onclick="openPlace(${gi})"><div class="place-head"><div><div class="place-kicker">${esc(first[0])} · ${g.events.length>1?g.events.length+' EVENTS':'1 EVENT'}</div><div class="place-name"><a href="${mapUrl(g.place,address)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(g.place)}</a></div></div><div class="place-arrow">↗</div></div><div class="events-list">${g.events.map(e=>`<div class="mini-event"><div class="mini-time">${esc(e[0])}</div><div class="mini-content"><div class="mini-action">${esc(e[2])}</div>${e[3]?`<div class="mini-detail">${esc(e[3]).replace(/\n/g,'<br>')}</div>`:''}${e[4]&&e[4].length<80?`<div class="mini-note">“${esc(e[4])}”</div>`:''}</div></div>`).join('')}</div><div class="photo-area" onclick="event.stopPropagation()"><div class="photo-head"><span class="photo-label">FAMILY PHOTOS · VIDEOS</span><button class="photo-add" onclick="addPhotos(${gi})">＋ 사진/동영상 추가</button></div><div class="photo-empty" id="photoEmpty-${gi}">미디어를 불러오는 중…</div><div class="photo-grid" id="photoGrid-${gi}"></div></div></article>`}).join(''); loadAllPhotoCounts(); groups.forEach((_,i)=>loadPhotos(i,`photoGrid-${i}`));}
 function ensureClient(){return !!client}
 async function loadAllPhotoCounts(){if(!client)return;const {data,error}=await client.from('trip_photos').select('group_id').eq('day_id',DAY_ID);if(error)return;const c={};for(const x of data)c[x.group_id]=(c[x.group_id]||0)+1;for(const [i,g] of groupEvents().entries()){const el=document.getElementById('photoEmpty-'+i);if(el)el.textContent=c[g.groupId]?`📷 ${c[g.groupId]}개의 가족 미디어`:'아직 미디어가 없습니다 · ＋ 사진/동영상 추가'} }
-async function loadPhotos(i,targetId){const box=document.getElementById(targetId);if(!box)return;if(!client){box.innerHTML='<div class="photo-empty">공동 앨범 기능을 연결하면 이곳에 사진과 동영상이 표시됩니다.</div>';return;}const g=groupEvents()[i];const {data,error}=await client.from('trip_photos').select('id,public_url,file_path,uploader_id,created_at,media_type,original_name').eq('day_id',DAY_ID).eq('group_id',g.groupId).order('created_at',{ascending:true});if(error){box.innerHTML='<div class="photo-empty">미디어를 불러오지 못했습니다.</div>';return;}if(!data.length){box.innerHTML='<div class="photo-empty">아직 미디어가 없습니다 · ＋ 사진/동영상 추가</div>';return;}box.innerHTML=data.map(p=>{const isVideo=(p.media_type||'').startsWith('video/');return `<div class="media-item photo-item" onclick="${isVideo?'event.stopPropagation()':'openPhoto(\'${esc(p.public_url)}\');event.stopPropagation()'}">${isVideo?`<video src="${esc(p.public_url)}" controls playsinline preload="metadata" aria-label="가족 여행 동영상"></video><span class="media-badge">VIDEO</span>`:`<img src="${esc(p.public_url)}" alt="가족 여행 사진">`}${currentUser&&p.uploader_id===currentUser.id?`<button class="photo-delete" title="내가 올린 미디어 삭제" onclick="deletePhoto('${p.id}','${esc(p.file_path)}',${i},'${targetId}');event.stopPropagation()">×</button>`:''}</div>`}).join('')}
+async function loadPhotos(i,targetId){
+const box=document.getElementById(targetId);if(!box)return;
+if(!client){box.innerHTML='<div class="photo-empty">공동 앨범 기능을 연결하면 이곳에 사진과 동영상이 표시됩니다.</div>';return;}
+const g=groupEvents()[i];
+const {data,error}=await client.from('trip_photos').select('id,public_url,file_path,uploader_id,created_at,media_type,original_name').eq('day_id',DAY_ID).eq('group_id',g.groupId).order('created_at',{ascending:true});
+if(error){box.innerHTML='<div class="photo-empty">미디어를 불러오지 못했습니다.</div>';return;}
+if(!data.length){box.innerHTML='<div class="photo-empty">아직 미디어가 없습니다 · ＋ 사진/동영상 추가</div>';return;}
+box.innerHTML='';
+for(const p of data){
+  const isVideo=(p.media_type||'').startsWith('video/');
+  const freshUrl=client.storage.from('trip-photos').getPublicUrl(p.file_path).data.publicUrl;
+  const item=document.createElement('div');
+  item.className='media-item photo-item';
+  item.dataset.photoId=String(p.id);
+  item.dataset.filePath=p.file_path;
+  if(isVideo){
+    const video=document.createElement('video');
+    video.src=freshUrl; video.controls=true; video.playsInline=true; video.preload='metadata';
+    video.setAttribute('aria-label','가족 여행 동영상');
+    item.appendChild(video);
+    const badge=document.createElement('span');badge.className='media-badge';badge.textContent='VIDEO';item.appendChild(badge);
+  }else{
+    const img=document.createElement('img');
+    img.src=freshUrl; img.alt='가족 여행 사진'; img.loading='lazy';
+    img.addEventListener('error',()=>{img.replaceWith(Object.assign(document.createElement('div'),{className:'photo-placeholder',textContent:'사진을 불러올 수 없습니다'}));});
+    item.appendChild(img);
+  }
+  if(currentUser&&p.uploader_id===currentUser.id){
+    const del=document.createElement('button');
+    del.type='button'; del.className='photo-delete'; del.title='내가 올린 미디어 삭제'; del.setAttribute('aria-label','내가 올린 미디어 삭제'); del.textContent='×';
+    del.addEventListener('click',async e=>{e.preventDefault();e.stopPropagation();await deletePhoto(p.id,p.file_path,i,targetId);});
+    item.appendChild(del);
+  }
+  item.addEventListener('click',e=>{
+    if(e.target.closest('.photo-delete')||e.target.closest('video')||e.target.closest('button'))return;
+    if(!isVideo){
+      e.preventDefault();e.stopPropagation();
+      // 클릭 시에도 file_path로 URL을 새로 생성하여 오래된 public_url/HTML escape 문제를 피함
+      const clickUrl=client.storage.from('trip-photos').getPublicUrl(p.file_path).data.publicUrl;
+      openPhoto(clickUrl);
+    }
+  });
+  box.appendChild(item);
+}
+}
 async function openPlace(i){activeGroup=i;const g=groupEvents()[i];const address=[...g.events].reverse().find(e=>e[4]&&e[4].length>=20)?.[4]||'';document.getElementById('modalContent').innerHTML=`<div class="modal-kicker">DAY 04 · ${g.events.length} EVENTS</div><div class="bigplace"><a href="${mapUrl(g.place,address)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;border-bottom:1px solid rgba(53,109,120,.35)">${esc(g.place)}</a></div>${g.events.map(e=>`<div class="modal-event"><div class="modal-event-time">${esc(e[0])}</div><div><div class="bigaction">${esc(e[2])}</div>${e[3]?`<div class="body">${esc(e[3]).replace(/\n/g,'<br>')}</div>`:''}${e[4]&&e[4].length<80?`<div class="quote">${esc(e[4])}</div>`:''}</div></div>`).join('')}<div class="photo-area"><div class="photo-head"><span class="photo-label">FAMILY PHOTOS · VIDEOS</span><button class="photo-add" onclick="addPhotos(${i})">＋ 사진/동영상 추가</button></div><div id="modalPhotos" class="photo-grid"></div><div class="upload-note">이 링크를 가진 가족 누구나 사진과 동영상을 추가할 수 있습니다.</div></div>${address?`<div class="map"><b>ADDRESS</b>${esc(address)}<br><a class="map-link" href="${mapUrl(g.place,address)}" target="_blank" rel="noopener">↗ GOOGLE MAPS에서 위치 보기</a></div>`:''}`;document.getElementById('modal').classList.add('show');document.body.style.overflow='hidden';await loadPhotos(i,'modalPhotos')}
 function closeModal(){document.getElementById('modal').classList.remove('show');document.body.style.overflow=''}function outside(e){if(e.target.id==='modal')closeModal()}
-function openPhoto(url){const img=document.getElementById('lightboxImage');img.src=url;document.getElementById('lightbox').classList.add('show');document.body.style.overflow='hidden'}function closeLightbox(e){if(e&&e.target&&e.target.id!=='lightbox'&&e.target.className!=='lightbox-close')return;document.getElementById('lightbox').classList.remove('show');document.getElementById('lightboxImage').src='';if(!document.getElementById('modal').classList.contains('show'))document.body.style.overflow=''}
+function openPhoto(url){
+const lb=document.getElementById('lightbox');const img=document.getElementById('lightboxImage');
+img.onerror=()=>{img.alt='사진을 불러올 수 없습니다';};
+img.onload=()=>{img.alt='가족 여행 사진';};
+img.src='';
+requestAnimationFrame(()=>{img.src=url;lb.classList.add('show');document.body.style.overflow='hidden';});
+}function closeLightbox(e){if(e&&e.target&&e.target.id!=='lightbox'&&e.target.className!=='lightbox-close')return;document.getElementById('lightbox').classList.remove('show');document.getElementById('lightboxImage').src='';if(!document.getElementById('modal').classList.contains('show'))document.body.style.overflow=''}
 let input=document.createElement('input');input.type='file';input.accept='image/jpeg,image/png,image/webp,image/heic,video/mp4,video/quicktime,video/webm,video/x-m4v';input.multiple=true;input.style.display='none';document.body.appendChild(input);input.addEventListener('change',()=>{if(input.files.length)uploadPhotos([...input.files]);});
 function addPhotos(i){activeGroup=i;input.value='';input.click()}
 async function uploadPhotos(files){if(!client){alert('공동 앨범 기능이 아직 연결되지 않았습니다. Supabase 설정 후 사용하세요.');return;}if(files.length>20){alert('한 번에 최대 20개까지 올릴 수 있습니다.');return;}const max=50*1024*1024;for(const f of files){if(f.size>max){alert(`${f.name}은 50MB를 초과합니다.`);return;}if(!f.type.startsWith('image/')&&!f.type.startsWith('video/')){alert(`${f.name}은 지원하지 않는 파일 형식입니다.`);return;}}
